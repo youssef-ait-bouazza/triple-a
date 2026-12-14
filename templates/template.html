@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101a24">
+  <title>Challenge Triple A — Monitoring système</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='template.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Challenge Triple A, accueil">
+      <span class="brand-mark" aria-hidden="true">A³</span>
+      <span><strong>Challenge Triple A</strong><small>Surveillance système</small></span>
+    </a>
+    <div class="live-state"><span class="pulse" aria-hidden="true"></span><span id="connection_state">Connexion…</span></div>
+  </header>
+
+  <main>
+    <section class="intro" aria-labelledby="page_title">
+      <div>
+        <p class="eyebrow">Vue d’ensemble</p>
+        <h1 id="page_title">État de la machine</h1>
+        <p class="intro-copy">Les mesures se mettent à jour automatiquement.</p>
+      </div>
+      <p class="updated">Dernière mesure<br><time id="generated_at">En attente…</time></p>
+    </section>
+
+    <div id="error_message" class="error-message" role="alert" hidden>Impossible de récupérer les statistiques. Vérifiez que le serveur Python fonctionne.</div>
+
+    <div class="dashboard-grid">
+      <section class="panel system-panel" aria-labelledby="system_title">
+        <div class="panel-heading"><div><p class="eyebrow">01 / Machine</p><h2 id="system_title">Système</h2></div><span class="panel-symbol" aria-hidden="true">⌘</span></div>
+        <dl class="detail-list">
+          <div><dt>Nom</dt><dd id="hostname">—</dd></div>
+          <div><dt>Système</dt><dd id="operating_system">—</dd></div>
+          <div><dt>Démarrée le</dt><dd id="boot_time">—</dd></div>
+          <div><dt>Depuis</dt><dd id="uptime">—</dd></div>
+          <div><dt>Utilisateurs connectés</dt><dd id="connected_users">—</dd></div>
+        </dl>
+      </section>
+
+      <section class="panel cpu-panel" aria-labelledby="cpu_title">
+        <div class="panel-heading"><div><p class="eyebrow">02 / Calcul</p><h2 id="cpu_title">Processeur</h2></div><span class="panel-symbol" aria-hidden="true">◉</span></div>
+        <div class="metric-main"><strong id="cpu_usage">—</strong><span>% utilisé</span></div>
+        <div class="meter"><span id="cpu_bar" class="meter-fill cpu-fill"></span></div>
+        <dl class="compact-details"><div><dt>Cœurs logiques</dt><dd id="cpu_cores">—</dd></div><div><dt>Fréquence actuelle</dt><dd id="cpu_frequency">—</dd></div></dl>
+      </section>
+
+      <section class="panel memory-panel" aria-labelledby="memory_title">
+        <div class="panel-heading"><div><p class="eyebrow">03 / Capacité</p><h2 id="memory_title">Mémoire vive</h2></div><span class="panel-symbol" aria-hidden="true">▤</span></div>
+        <div class="metric-main"><strong id="memory_usage">—</strong><span>% utilisée</span></div>
+        <div class="meter"><span id="memory_bar" class="meter-fill memory-fill"></span></div>
+        <dl class="compact-details"><div><dt>Utilisée</dt><dd id="memory_used">—</dd></div><div><dt>Totale</dt><dd id="memory_total">—</dd></div></dl>
+      </section>
+
+      <section class="panel network-panel" aria-labelledby="network_title">
+        <div class="panel-heading"><div><p class="eyebrow">04 / Connectivité</p><h2 id="network_title">Réseau</h2></div><span class="panel-symbol" aria-hidden="true">⌁</span></div>
+        <p class="subtle-label">Adresse IP principale</p><p class="ip-address" id="ip_address">—</p>
+      </section>
+
+      <section class="panel processes-panel" aria-labelledby="processes_title">
+        <div class="panel-heading"><div><p class="eyebrow">05 / Activité</p><h2 id="processes_title">Processus les plus actifs</h2></div><span class="panel-symbol" aria-hidden="true">▥</span></div>
+        <p class="section-note">Les 5 processus qui utilisent le plus de RAM</p>
+        <div class="table-wrap"><table><thead><tr><th>Processus</th><th>RAM</th><th>CPU</th></tr></thead><tbody id="process_rows"><tr><td colspan="3">Chargement…</td></tr></tbody></table></div>
+      </section>
+
+      <section class="panel files-panel" aria-labelledby="files_title">
+        <div class="panel-heading"><div><p class="eyebrow">06 / Documents</p><h2 id="files_title">Fichiers analysés</h2></div><span class="panel-symbol" aria-hidden="true">▧</span></div>
+        <p class="file-path" id="file_path">Dossier en attente…</p>
+        <p class="file-total"><strong id="file_total">—</strong> fichiers suivis</p>
+        <div id="file_rows" class="file-rows"><p>Chargement…</p></div>
+      </section>
+    </div>
+  </main>
+
+  <footer><span>Challenge Triple A</span><span>Généré le <time id="footer_timestamp">—</time></span><span>Actualisation toutes les 2 secondes</span></footer>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const safeText = (id, value) => { byId(id).textContent = value; };
+    const formatDate = (value) => new Date(value).toLocaleString('fr-FR');
+    const formatUptime = (seconds) => {
+      const days = Math.floor(seconds / 86400);
+      const hours = Math.floor((seconds % 86400) / 3600);
+      const minutes = Math.floor((seconds % 3600) / 60);
+      return `${days} j ${hours} h ${minutes} min`;
+    };
+    const setMeter = (id, value) => {
+      const percentage = Math.max(0, Math.min(100, Number(value) || 0));
+      byId(id).style.width = `${percentage}%`;
+      byId(id).parentElement.setAttribute('aria-label', `${percentage.toFixed(1)} %`);
+    };
+    function renderProcesses(processes) {
+      const body = byId('process_rows');
+      body.replaceChildren();
+      if (!processes.length) {
+        const row = body.insertRow(); const cell = row.insertCell();
+        cell.colSpan = 3; cell.textContent = 'Aucun processus disponible'; return;
+      }
+      for (const process of processes) {
+        const row = body.insertRow();
+        for (const value of [process.name, `${process.memory_percent.toFixed(1)} %`, `${process.cpu_percent.toFixed(1)} %`]) {
+          row.insertCell().textContent = value;
+        }
+      }
+    }
+    function renderFiles(files) {
+      safeText('file_path', files.path);
+      safeText('file_total', files.total);
+      const rows = byId('file_rows'); rows.replaceChildren();
+      for (const item of files.extensions) {
+        const line = document.createElement('div'); line.className = 'file-row';
+        const label = document.createElement('span'); label.textContent = item.extension;
+        const count = document.createElement('strong'); count.textContent = item.count;
+        const percentage = document.createElement('span'); percentage.className = 'file-percent'; percentage.textContent = `${item.percentage.toFixed(1)} %`;
+        line.append(label, count, percentage); rows.append(line);
+      }
+    }
+    async function refresh() {
+      try {
+        const response = await fetch('/api/stats', { cache: 'no-store' });
+        if (!response.ok) throw new Error('Réponse serveur invalide');
+        const data = await response.json();
+        byId('error_message').hidden = true;
+        safeText('connection_state', 'En direct');
+        safeText('generated_at', formatDate(data.generated_at));
+        safeText('footer_timestamp', formatDate(data.generated_at));
+        safeText('hostname', data.system.hostname);
+        safeText('operating_system', data.system.operating_system);
+        safeText('boot_time', formatDate(data.system.boot_time));
+        safeText('uptime', formatUptime(data.system.uptime_seconds));
+        safeText('connected_users', data.system.connected_users);
+        safeText('cpu_usage', data.cpu.usage_percent.toFixed(1));
+        safeText('cpu_cores', data.cpu.cores);
+        safeText('cpu_frequency', data.cpu.frequency_ghz === null ? 'Indisponible' : `${data.cpu.frequency_ghz} GHz`);
+        setMeter('cpu_bar', data.cpu.usage_percent);
+        safeText('memory_usage', data.memory.usage_percent.toFixed(1));
+        safeText('memory_used', `${data.memory.used_gb} GB`);
+        safeText('memory_total', `${data.memory.total_gb} GB`);
+        setMeter('memory_bar', data.memory.usage_percent);
+        safeText('ip_address', data.network.ip_address);
+        renderProcesses(data.processes.top);
+        renderFiles(data.files);
+      } catch (_error) {
+        safeText('connection_state', 'Hors ligne');
+        byId('error_message').hidden = false;
+      }
+    }
+    refresh();
+    window.setInterval(refresh, 2000);
+  </script>
+</body>
+</html>
